@@ -1,8 +1,38 @@
 # Mirro
 
-A shared canvas for brainstorming, retrospectives and diagrams.
+[Open Mirro](https://mirroaj-production.up.railway.app) · [Test logins](#test-logins) · [Feature status](#feature-status) · [AI usage log](#ai-usage-log)
+
+Mirro is a shared whiteboard for brainstorming, retrospectives and system design. Teams can edit offline, reconnect and turn a collection of notes into labelled themes, diagrams and action items.
 
 See [Architecture](ARCHITECTURE.md) for the system diagram, synchronization protocol, persistence and undo behavior.
+
+## Test logins
+
+For a quick tour, open [Create account](https://mirroaj-production.up.railway.app/?auth=signup). Choose a unique username and a password of at least eight characters. Registration creates a workspace and a board you own. Use **Share** to invite other accounts.
+
+For a role-by-role test, run the following from any terminal with Node 26. It creates a fresh evaluation board and prints four private sign-in links. No shared passwords are required. For local testing, replace the origin with `http://127.0.0.1:3000` and enable the evaluation flag first.
+
+```sh
+node --input-type=module <<'JS'
+const origin = "https://mirroaj-production.up.railway.app"
+const response = await fetch(origin + "/api/eval/session", { method: "POST" })
+if (!response.ok) throw new Error("Session creation failed with HTTP " + response.status)
+const session = await response.json()
+for (const role of ["owner", "editor", "commenter", "viewer"]) {
+  const token = session[role + "_token"]
+  console.log(role, origin + "/boards/" + session.board_id + "#token=" + token)
+}
+JS
+```
+
+Open each link in a separate browser profile. Tabs in one profile share login storage. Treat the links as credentials and keep them out of screenshots and commits. Sessions expire after seven days or on logout.
+
+| Login | Check on the same board |
+| --- | --- |
+| Owner | Invite a collaborator, manage access and restore a version. |
+| Editor | Create a sticky note, edit it and undo the change. |
+| Commenter | Reply to a note's thread. Object editing should be unavailable. |
+| Viewer | Watch the editor's changes. Posting and editing should be unavailable. |
 
 ## Local setup
 
@@ -17,6 +47,20 @@ pnpm start
 Open http://127.0.0.1:3000 and create an account. The first board is created automatically. Local storage uses mirro.sqlite. For frontend development run `pnpm --filter @mirro/web dev` in another terminal while the API runs. Use `pnpm test` for the automated checks.
 
 Choose a tool to add a shape at the viewport center. Drag blank space to pan and scroll to zoom. Double-click to edit text. Shift-click to select multiple objects. Delete or Backspace removes selected items. Use Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z for undo and redo. History saves explicit versions. Restoring creates a safety version first. Comments support @username mentions. Owners can copy invitation links. Recipients sign in or register before joining.
+
+### Environment variables
+
+Start with [`.env.example`](.env.example). The default local canvas works without external services. If needed, copy the template to an untracked `.env` at the repository root and restart the affected services.
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection for the web service. Omit for local SQLite. |
+| `POSTGRES_PASSWORD` | Password for the PostgreSQL container in Docker Compose. |
+| `REDIS_URL` | Shared Redis connection for the web service and worker. Start the worker with `pnpm worker` when set. |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` | Set on the worker, or the web service when running without Redis. The default model is `gpt-4o-mini`. |
+| `ENABLE_EVAL` | Set to `true` on the evaluation web service to expose the four test hooks. |
+| `MULTI_INSTANCE` | Set to `true` on every web replica before scaling. Requires PostgreSQL and Redis. |
+| `HOST`, `PORT` | Local defaults are `127.0.0.1` and `3000`. The Docker image binds to `0.0.0.0`. |
 
 ## Deployment
 
@@ -34,16 +78,33 @@ Set ENABLE_EVAL=true and restart the server in an isolated evaluation environmen
 
 For disposable evaluation sessions open /boards/{board_id}#token={token} in separate profiles. The client removes the fragment after reading it. Keep tokens private. Test six browsers editing different objects concurrently, disconnect one, reconnect and compare final states. Measure from navigation to a painted board with 2,000 objects. The automated hydration timing excludes network and drawing.
 
-## Technical walkthrough
+## Feature status
 
-Each board has one Yjs document. Its objects map holds a nested map per object. Concurrent writes to different keys survive. Concurrent writes to the same field resolve deterministically using Yjs ordering. New labels use Y.Text. Inline edits merge on commit. IndexedDB stores local updates. Reconnecting clients apply the server state and return differences against its state vector. Presence is transient.
+| Area | Implementation and evidence |
+| --- | --- |
+| M1 · Access | Accounts, workspaces, boards, role checks, invitation revocation and member management. Automated role checks passed. |
+| M2 · Canvas | Pan, zoom, six object types, inline text, selection, transforms and per-session undo/redo. Attached connectors follow shapes. |
+| M3 · Collaboration | Yjs, WebSockets, live cursors and IndexedDB. Six local Chrome processes converged on 11 unique additions after an offline interval. A separate socket test used ten editor accounts. |
+| M4 · History and performance | Incremental updates, compaction, manual versions and restore with an automatic backup. Local restart and restore tests passed. See measurements below. |
+| M5 · Comments | Object threads, replies, mentions and dismissible notifications. The dashboard refreshes notifications every 15 seconds while visible. |
+| M6 · Facilitation | Clustering, diagrams and summaries completed on Railway with two-client sync, undo and redo on the tested release. Diagram relevance and action-item specificity varied. |
+| Exports and templates | Local Chrome tests downloaded PNG, SVG and PDF. Retro and journey templates include starter prompts. |
+| Voice input | Consent and note creation tested with synthetic audio and a simulated transcript. Real microphone recognition still needs a compatible browser check. |
+| Design critique | Object comments verified with a provider fixture. Live provider verification pending. |
+| Multi-instance sync | Two local web instances shared PostgreSQL and Redis across 105 concurrent writes. Hosted two-replica verification pending. |
 
-HTTP and socket handlers check membership and serialize changes before broadcasting. Every hundredth persisted update contains the complete state. Earlier rows are deleted after that write succeeds. Startup replays retained rows in sequence. Restoring a version replaces visible objects in a new transaction, preserving document identity.
+### Performance measurements
 
-The worker returns proposed edits. The server validates them, checks the requester’s role again and applies them together. Each connected editor tracks local changes and the facilitator origin in a Yjs UndoManager. Other users’ manual updates are excluded. Undo produces a synchronized change. Undo stacks are session-local and cannot recover actions from before reconnecting to a fresh page.
+The local [browser test](tests/browser/board.spec.ts) seeded 2,000 notes and opened the board in headless Chrome at 1280 × 800. One run measured **247 ms** from navigation through two animation frames after the object count appeared. Panning averaged **60 fps** over 50 frame intervals, with a 95th percentile interval of 16.7 ms. These figures exclude board seeding. Hosted latency and device performance may differ.
 
-Before a public production rollout, review shared rate limits, operational monitoring and interrupted job recovery. Validate hosted persistence, worker recovery and browser performance under realistic load.
+## AI usage log
 
+| Stage | How AI was used | How the result was checked |
+| --- | --- | --- |
+| Learning and prototyping | A coding assistant explained React state, Konva coordinates, selection and resizing. The developer implemented and tried the early canvas interactions. | Manual checks covered independent notes, pan, zoom, editing and resizing. |
+| Implementation | The assistant generated and edited substantial portions of the client, API, sync layer, worker, tests, deployment configuration and documentation. | TypeScript builds, regression tests, browser tests and isolated PostgreSQL and Redis runs checked the main workflows. |
+| Debugging and evaluation | The assistant helped diagnose worker timeouts, test role restrictions and measure collaboration and rendering. | Live tests used disposable boards and synthetic notes. The feature table distinguishes live results from fixtures. |
+| Product runtime | The facilitator sends prompts and relevant board data to OpenAI for clustering, diagram generation, summaries and critique. | The server validates generated board edits. Review generated content before relying on it. Provider requests may incur charges. |
 
 ## Board tools
 

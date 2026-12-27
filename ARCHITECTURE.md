@@ -17,6 +17,44 @@ flowchart LR
   Worker <--> Provider[Model provider]
 ```
 
+## Data model
+
+The diagram shows logical relationships in [the SQL schema](apps/api/storage.mjs). The application manages these associations. Canvas objects live inside the board document and are addressed by stable IDs.
+
+```mermaid
+erDiagram
+    USERS ||--o{ SESSIONS : authenticates
+    USERS ||--o{ SPACES : owns
+    SPACES ||--o{ BOARDS : contains
+    USERS ||--o{ MEMBERS : joins
+    BOARDS ||--o{ MEMBERS : authorizes
+    BOARDS ||--o{ INVITES : issues
+    BOARDS ||--o{ UPDATES : persists
+    UPDATES ||--o| UPDATE_KINDS : tags
+    BOARDS ||--o{ VERSIONS : snapshots
+    BOARDS ||--o{ TASKS : tracks
+    BOARDS ||--o{ COMMENTS : contains
+    COMMENTS o|--o{ COMMENTS : replies
+    USERS ||--o{ ALERTS : receives
+    BOARDS ||--o{ ALERTS : generates
+```
+
+| Identity | Meaning |
+| --- | --- |
+| `members(board, uid)` | One role per user and board. Workspace ownership controls who can create boards in a space. |
+| `updates(board, seq)` | Ordered binary Yjs updates encoded as base64. Optional `update_kinds` rows preserve facilitator origin during replica replay. |
+| `versions.id` | A complete board snapshot with a timestamp and a manual or automatic label. Older versions may have no label. |
+| `comments.obj`, `alerts.obj` | Object references scoped to a board. A reply also stores its parent comment ID. Restoring the canvas leaves discussions intact. |
+| `tasks.id` | Job status visible to any web instance. BullMQ carries the work payload and result. |
+
+For example, a sticky note appears in the evaluation API as follows.
+
+```json
+{"id":"note-1","type":"sticky","x":100,"y":80,"w":200,"h":150,"text":"Review cache policy"}
+```
+
+The same fields describe rectangles, ellipses, text, frames and connectors. Connectors may also store endpoint object IDs in `from` and `to` and axis directions in `sx` and `sy`. The renderer computes attachment points from current shape bounds.
+
 ## Following one edit
 
 1. A user drags a sticky note. [Canvas.tsx](apps/web/src/components/Canvas.tsx) records the final board coordinates when dragging ends. Viewport pan and zoom remain local.
@@ -69,6 +107,17 @@ The server rechecks the requester's permission, validates the result and applies
 
 Three modes create undoable board edits. Design critique writes object comments and alerts instead. The API stores job status in SQL and polls can reach either web instance. A web process waiting for worker results must survive until they are applied. A restart during that interval can leave a timed-out request requiring resubmission.
 
+## Design trade-offs
+
+| Decision | Benefit | Cost or limit |
+| --- | --- | --- |
+| Yjs maps and shared text | Independent changes to position and content can merge offline. The same update format works for sync and recovery. | Reconnect transfers a full document to the client. Inline text changes are sent on commit, so peers do not see individual keystrokes. |
+| API and WebSockets in one process | HTTP and socket edits share validation, authorization and a board document. | Busy boards compete for process resources. Multiple replicas need coordination. |
+| PostgreSQL update log and periodic checkpoints | A cold load replays a bounded tail after successful compaction. Version history survives trimming. | Each checkpoint encodes the full document. Writes to a single board are serialized. |
+| Redis pub/sub and BullMQ | Presence travels quickly and slow generation runs outside the request cycle. | Pub/sub messages can be missed. SQL replay repairs board state, while transient presence waits for a fresh event. |
+| Session-local undo | Editors can undo their own changes without reversing unrelated manual edits from peers. | Reloading clears the undo stack. Restoring a saved version is a separate board-wide operation. |
+| Viewport filtering | Fewer off-screen shapes consume drawing time. | Zooming far out can bring most objects back into view. |
+
 ## Deployment and scaling limits
 
 Only the web service needs a public domain. See the [deployment runbook](DEPLOYMENT.md).
@@ -77,4 +126,4 @@ The [cluster coordinator](apps/realtime/cluster.mjs) maintains a queue per board
 
 The renderer filters objects outside a padded viewport, keeps selected objects mounted and reuses the object layer during cursor updates. Attached connectors calculate endpoints from shape boundaries. Frames move fully enclosed objects on drag completion. The export module builds vector SVG from the full collection and renders it into a single raster PDF page. Large exports are scaled to a maximum side of 5,000 pixels.
 
-[Regression tests](tests/board.test.mjs) exercise ten accounts and local restart recovery. [Replica tests](tests/replicas.mjs) exercise shared persistence, queue delivery and undo with provider fixtures. [Browser checks](tests/browser/board.spec.ts) cover six contexts and a separate 2,000-object board.
+[Regression tests](tests/board.test.mjs) exercise ten accounts and local restart recovery. [Replica tests](tests/replicas.mjs) exercise shared persistence, queue delivery and undo with provider fixtures. [Browser checks](tests/browser/board.spec.ts) cover six browser processes and a separate 2,000-object board.
