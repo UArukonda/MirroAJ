@@ -1,0 +1,235 @@
+main.landing {
+  background: #faf9f5;
+  display: flex;
+  flex-direction: column;
+  padding: 0 max(5vw, (100vw - 1280px)/2);
+  color: #201e30;
+}
+.landing > header,
+.landing > footer {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 24px 0;
+  flex-wrap: nowrap;
+  font-weight: 600;
+}
+.landing > header {
+  border-bottom: 1px solid #201e3015;
+}
+.landing strong {
+  font-size: 26px;
+}
+.landing .join {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  background: #563ce2;
+  color: white;
+  padding: 12px 20px;
+  border-radius: 12px;
+  font-weight: 600;
+  transition: background 0.2s;
+}
+.landing .join:hover {
+  background: #3924bb;
+}
+.landing .hero {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 0.92fr 1.08fr;
+  gap: 5%;
+  align-items: center;
+  padding: 72px 0;
+}
+.landing h1 {
+  font-size: clamp(44px, 5.8vw, 84px);
+  letter-spacing: -0.072em;
+  line-height: 1.04;
+  margin: 0;
+  font-weight: 750;
+}
+.landing em {
+  color: #563ce2;
+  font-family: Georgia, serif;
+  font-size: 1.15em;
+  font-weight: 500;
+  letter-spacing: -0.065em;
+}
+.intro p {
+  font-size: clamp(17px, 1.4vw, 21px);
+  line-height: 1.6;
+  max-width: 440px;
+  color: #595668;
+  margin: 26px 0 32px;
+}
+.intro .join {
+  padding: 17px 24px;
+  font-size: 16px;
+}
+.samples {
+  min-width: 0;
+  container-type: inline-size;
+}
+.demo {
+  position: relative;
+  aspect-ratio: 600/460;
+  border-radius: 24px;
+  border: 1px solid #dad6e4;
+  background: radial-gradient(#d8d5e3 1px, transparent 1px) 0 0/18px 18px white;
+  box-shadow:
+    0 22px 50px #3120590c,
+    0 4px 10px #31205906;
+}
+.demo b {
+  position: absolute;
+  left: 4%;
+  top: 4%;
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  font-size: clamp(12px, 2.4cqw, 16px);
+}
+.demo b svg {
+  color: #563ce2;
+}
+.paths {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  color: #474053;
+}
+.memo {
+  position: absolute;
+  width: 26%;
+  aspect-ratio: 1.12;
+  display: flex;
+  flex-direction: column;
+  gap: 1.4cqw;
+  padding: 2.4cqw;
+  font-size: 3.2cqw;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+  box-shadow:
+    0 5px 0 #39213410,
+    0 9px 18px #45255412;
+  border-radius: 3px;
+}
+.memo svg.lucide {
+  width: 4cqw;
+  height: 4cqw;
+}
+.m0 {
+  background: #ffe88a;
+  top: 22%;
+  left: 9%;
+  transform: rotate(-6deg);
+}
+.m1 {
+  background: #cfc0ff;
+  top: 19%;
+  right: 10%;
+  transform: rotate(5deg);
+}
+.m2 {
+  background: #9aedd4;
+  bottom: 9%;
+  left: 33%;
+  transform: rotate(-3deg);
+}
+.pointer {
+  position: absolute;
+  background: #5840d6;
+  color: white;
+  padding: 0.6cqw 1.8cqw;
+  border-radius: 0 12px 12px 12px;
+  top: 47%;
+  left: 39%;
+  font-size: 2.5cqw;
+  font-weight: 600;
+}
+.pointer svg.lucide {
+  position: absolute;
+  right: 96%;
+  bottom: 84%;
+  fill: #5840d6;
+  width: 4.4cqw;
+  height: 4.4cqw;
+}
+.second {
+  background: #be424a;
+  top: 83%;
+  left: 79%;
+}
+.second svg.lucide {
+  fill: #be424a;
+}
+.switcher {
+  display: flex;
+  gap: 5px;
+  justify-content: center;
+  margin-top: 23px;
+}
+.switcher button {
+  background: transparent;
+  border-color: transparent;
+  padding: 9px 1.6cqw;
+  font-size: clamp(11px, 2.6cqw, 14px);
+  gap: 5px;
+}
+.switcher button[aria-pressed="true"],
+.switcher button:hover {
+  background: #ebe7ff;
+  color: #4933ba;
+}
+.landing footer {
+  border-top: 1px solid #201e3015;
+}
+.landing footer span {
+  font-weight: 400;
+  color: #656177;
+}
+.landing footer a {
+  margin-left: auto;
+}
+@media (max-width: 900px) {
+  .landing .hero {
+    grid-template-columns: 1fr;
+    gap: 46px;
+    padding: 52px 0;
+  }
+  .intro {
+    text-align: center;
+  }
+  .intro p {
+    margin: 22px auto;
+  }
+  .samples {
+    width: min(100%, 580px);
+    margin: auto;
+  }
+  .landing h1 {
+    font-size: clamp(40px, 10vw, 74px);
+  }
+}
+@media (max-width: 540px) {
+  .landing > header {
+    gap: 12px;
+    font-size: 13px;
+  }
+  .landing strong {
+    font-size: 20px;
+  }
+  .landing header .join {
+    padding: 10px;
+    gap: 4px;
+  }
+  .landing footer span,
+  .switcher svg.lucide {
+    display: none;
+  }
+  .switcher button {
+    padding: 8px 5px;
+  }
+}

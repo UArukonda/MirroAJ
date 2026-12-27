@@ -1,3 +1,4 @@
+import Landing from "./components/Landing";
 import {
   Layers,
   Eye,
@@ -28,10 +29,11 @@ if (params.has("token")) {
   params.delete("token");
   history.replaceState(null, "", location.pathname + "#" + params);
 }
+const authPage = new URLSearchParams(location.search).get("auth");
 export default function App() {
   const [me, setMe] = useState<Me>(),
     [error, setError] = useState(""),
-    [register, setRegister] = useState(false),
+    [register, setRegister] = useState(authPage === "signup"),
     [showPassword, setShowPassword] = useState(false),
     [space, setSpace] = useState("");
   const board = location.pathname.split("/")[2];
@@ -42,6 +44,8 @@ export default function App() {
       return;
     }
     const data = await api("me");
+    if (authPage)
+      history.replaceState(null, "", location.pathname + location.hash);
     setMe(data);
     localStorage.setItem("profile", JSON.stringify(data));
   }
@@ -58,6 +62,8 @@ export default function App() {
     localStorage.clear();
     location.href = "/";
   }
+  if (!me && !token() && !authPage && !board && !params.has("join"))
+    return <Landing />;
   if (!me)
     return (
       <main>
@@ -75,9 +81,11 @@ export default function App() {
             }
           }}
         >
-          <strong>
-            <Layers /> Mirro
-          </strong>
+          <a href="/" aria-label="Mirro homepage">
+            <strong>
+              <Layers /> Mirro
+            </strong>
+          </a>
           <h1>{register ? "Create your account" : "Welcome back"}</h1>
           <input
             required
@@ -111,6 +119,12 @@ export default function App() {
             type="button"
             onClick={() => {
               setShowPassword(false);
+              if (authPage)
+                history.replaceState(
+                  null,
+                  "",
+                  register ? "?auth=login" : "?auth=signup",
+                );
               setRegister(!register);
             }}
           >
@@ -147,9 +161,11 @@ export default function App() {
     <main>
       <section>
         <header>
-          <strong>
-            <Layers /> Mirro
-          </strong>
+          <a href="/" aria-label="Mirro homepage">
+            <strong>
+              <Layers /> Mirro
+            </strong>
+          </a>
           <span>{me.name}</span>
           <button onClick={logout}>
             <LogOut />
