@@ -5,3 +5,5 @@
 *.sqlite*
 notes.md
 implementation.txt
+test-results
+playwright-report

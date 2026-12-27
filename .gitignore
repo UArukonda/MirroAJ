@@ -24,3 +24,5 @@ coverage/
 
 /implementation.txt
 *.sqlite*
+/playwright-report/
+/test-results/

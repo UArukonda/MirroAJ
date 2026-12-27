@@ -36,3 +36,51 @@ export function moveEndpoint(
     sy: Math.sign(height),
   };
 }
+
+export function targetAt(items: BoardObject[], point: Point) {
+  return (
+    [...items]
+      .reverse()
+      .find(
+        (o) =>
+          o.type !== "frame" &&
+          o.type !== "connector" &&
+          point.x >= o.x &&
+          point.y >= o.y &&
+          point.x <= o.x + o.w &&
+          point.y <= o.y + o.h,
+      )?.id ?? null
+  );
+}
+export function resolveLine(line: BoardObject, byId: Map<string, BoardObject>) {
+  if (line.type !== "connector" || (!line.from && !line.to)) return line;
+  const [a, b] = endpoints(line);
+  const source = byId.get(line.from || ""),
+    dest = byId.get(line.to || "");
+  function middle(o: BoardObject) {
+    return { x: o.x + o.w / 2, y: o.y + o.h / 2 };
+  }
+  function boundary(o: BoardObject, p: Point) {
+    const c = middle(o),
+      dx = p.x - c.x,
+      dy = p.y - c.y;
+    const k =
+      2 *
+      (o.type === "ellipse"
+        ? Math.hypot(dx / o.w, dy / o.h)
+        : Math.max(Math.abs(dx / o.w), Math.abs(dy / o.h)));
+    return k ? { x: c.x + dx / k, y: c.y + dy / k } : c;
+  }
+  const start = source ? boundary(source, dest ? middle(dest) : b) : a;
+  const end = dest ? boundary(dest, source ? middle(source) : a) : b;
+  const dx = end.x - start.x,
+    dy = end.y - start.y;
+  return {
+    ...line,
+    ...start,
+    w: Math.abs(dx) || 1,
+    h: Math.abs(dy) || 1,
+    sx: Math.sign(dx),
+    sy: Math.sign(dy),
+  };
+}

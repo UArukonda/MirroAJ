@@ -1,3 +1,4 @@
+import { draft } from "./text";
 import * as Y from "yjs";
 import { IndexeddbPersistence } from "y-indexeddb";
 export const token = () => localStorage.getItem("token") || "";
@@ -29,6 +30,8 @@ export type BoardObject = {
   w: number;
   h: number;
   text: string;
+  from?: string | null;
+  to?: string | null;
   sx?: number;
   sy?: number;
 };
@@ -51,6 +54,8 @@ export function connect(
     closed = false,
     ready = false,
     timer = 0;
+  const asMap = (o: BoardObject) =>
+    new Y.Map<unknown>(Object.entries({ ...o, text: new Y.Text(o.text) }));
   const records = new Map<string, BoardObject>();
   objects.observeDeep((events) => {
     const keys = new Set<string>();
@@ -115,6 +120,10 @@ export function connect(
       socket = undefined;
       ready = false;
       if (!closed) {
+        if (e.code === 4001) {
+          location.reload();
+          return;
+        }
         notify({ reset: true });
         status(e.code === 1008 ? "Access denied" : "Offline");
         if (e.code !== 1008) timer = window.setTimeout(open, 1500);
@@ -128,13 +137,22 @@ export function connect(
     open();
   });
   return {
+    startText: (id: string) => draft(doc, id),
+    move: (entries: { id: string; x: number; y: number }[]) =>
+      doc.transact(() => {
+        for (const { id, x, y } of entries) {
+          const m = objects.get(id);
+          m?.set("x", x);
+          m?.set("y", y);
+        }
+      }),
     undo,
-    send,
+    send: (msg: unknown) => {
+      if (ready) send(msg);
+    },
     batch: (entries: BoardObject[]) =>
-      doc.transact(() =>
-        entries.forEach((o) => objects.set(o.id, new Y.Map(Object.entries(o)))),
-      ),
-    add: (o: BoardObject) => objects.set(o.id, new Y.Map(Object.entries(o))),
+      doc.transact(() => entries.forEach((o) => objects.set(o.id, asMap(o)))),
+    add: (o: BoardObject) => objects.set(o.id, asMap(o)),
     patch: (id: string, p: Partial<BoardObject>) =>
       doc.transact(() => {
         for (const [key, v] of Object.entries(p)) objects.get(id)?.set(key, v);

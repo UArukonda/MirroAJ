@@ -399,3 +399,25 @@ blockquote {
     sans-serif;
   overflow-wrap: anywhere;
 }
+.board-count {
+  position: fixed;
+  bottom: 16px;
+  right: 18px;
+  pointer-events: none;
+  background: white;
+  border: 1px solid var(--line);
+  padding: 5px 10px;
+  border-radius: 9px;
+  z-index: 1;
+  color: var(--muted);
+  font-size: 12px;
+}
+nav button[aria-pressed="true"] {
+  background: #fee2e2;
+  color: #a11919;
+}
+@media (max-width: 850px) {
+  .board-count {
+    bottom: 82px;
+  }
+}

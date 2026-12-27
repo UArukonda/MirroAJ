@@ -1,3 +1,8 @@
+import Access from "./Access";
+import { useMemo } from "react";
+import Voice from "./Voice";
+import { targetAt, resolveLine } from "./connector";
+import { download } from "./export";
 import {
   Layers,
   Download,
@@ -71,7 +76,7 @@ const types = [
 export default function Canvas({ board, user }: Props) {
   const edit = ["editor", "owner"].includes(board.role),
     owner = board.role === "owner";
-  const [items, setItems] = useState<BoardObject[]>([]),
+  const [raw, setItems] = useState<BoardObject[]>([]),
     [ids, select] = useState<string[]>(() =>
       new URLSearchParams(location.hash.slice(1)).getAll("obj"),
     );
@@ -94,6 +99,48 @@ export default function Canvas({ board, user }: Props) {
   const request = (p: string, b?: unknown) => api(path + p, b);
   const [editing, setEditing] = useState<string | null>(null);
   const [preview, setPreview] = useState<BoardObject | null>(null);
+  const commitText = useRef<((value: string) => void) | null>(null);
+  function begin(id: string) {
+    if (!edit || !sync.current) return;
+    commitText.current = sync.current.startText(id);
+    setEditing(id);
+  }
+  const items = useMemo(() => {
+    const byId = new Map(raw.map((o) => [o.id, o]));
+    return raw
+      .map((o) => resolveLine(o, byId))
+      .sort((a, b) => Number(b.type === "frame") - Number(a.type === "frame"));
+  }, [raw]);
+  const [view, setView] = useState({ x: 0, y: 0, k: 1 });
+  function trackView() {
+    const stage = ref.current!;
+    const k = stage.scaleX(),
+      x = -stage.x() / k,
+      y = -stage.y() / k;
+    if (
+      view.k !== k ||
+      Math.abs(x - view.x) * k > 160 ||
+      Math.abs(y - view.y) * k > 160
+    )
+      setView({ x, y, k });
+  }
+  const visible = useMemo(
+    () =>
+      items.filter((o) => {
+        if (ids.includes(o.id) || o.id === editing) return true;
+        const x = (o.x - view.x) * view.k,
+          y = (o.y - view.y) * view.k;
+        const right = x + o.w * (o.sx ?? 1) * view.k,
+          bottom = y + o.h * (o.sy ?? 1) * view.k;
+        return (
+          Math.min(x, right) < size.width + 320 &&
+          Math.max(x, right) > -320 &&
+          Math.min(y, bottom) < size.height + 320 &&
+          Math.max(y, bottom) > -320
+        );
+      }),
+    [items, view, size, ids, editing],
+  );
   const connector =
     ids.length === 1
       ? items.find((o) => o.id === ids[0] && o.type === "connector")
@@ -110,6 +157,7 @@ export default function Canvas({ board, user }: Props) {
     const onResize = () => resize({ width: innerWidth, height: innerHeight });
     window.addEventListener("resize", onResize);
     const s = connect(board.id, user, setItems, setStatus, (m) => {
+      if (m.role && m.role !== board.role) location.reload();
       if (m.refresh) refresh();
       if (m.reset) setPeers({});
       if (m.client)
@@ -170,7 +218,7 @@ export default function Canvas({ board, user }: Props) {
       y: (size.height / 2 - s.y()) / s.scaleY(),
     };
   }
-  function add(type: BoardObject["type"]) {
+  function add(type: BoardObject["type"], dictated?: string) {
     const { x, y } = center(),
       w = type === "frame" ? 600 : 200,
       h = type === "frame" ? 380 : type === "text" ? 72 : 150;
@@ -184,7 +232,7 @@ export default function Canvas({ board, user }: Props) {
       h,
       text:
         type === "sticky"
-          ? "New note"
+          ? dictated || "New note"
           : type === "text"
             ? "Double-click to edit"
             : type === "frame"
@@ -220,17 +268,25 @@ export default function Canvas({ board, user }: Props) {
       w: 250,
       h: 380,
     }));
-    sync.current?.batch(entries);
-  }
-  async function share() {
-    const role = prompt("Role: editor, commenter or viewer", "viewer");
-    if (!role) return;
-    try {
-      const { code } = await request("share", { role });
-      prompt("Copy this invitation", location.origin + "/#join=" + code);
-    } catch (e) {
-      alert(e);
-    }
+    sync.current?.batch([
+      ...entries,
+      ...entries.map((f, i): BoardObject => ({
+        id: crypto.randomUUID(),
+        type: "sticky",
+        x: f.x + 25,
+        y: f.y + 65,
+        w: 200,
+        h: 145,
+        text: (columns === "retro"
+          ? ["One win", "One obstacle", "One experiment"]
+          : [
+              "How they find us",
+              "First impression",
+              "First success",
+              "Why they return",
+            ])[i],
+      })),
+    ]);
   }
   async function historyList() {
     show("History");
@@ -245,12 +301,23 @@ export default function Canvas({ board, user }: Props) {
     const text = mode === "diagram" ? prompt("Describe your diagram") : "";
     if (text === null) return;
     try {
+      if (
+        mode === "cluster" &&
+        !items.some((o) => o.type === "sticky" && ids.includes(o.id))
+      ) {
+        setJob("Select at least one sticky note first.");
+        return;
+      }
       setJob("Queued");
       const r = await request("jobs", { mode, ids, prompt: text, ...center() });
-      for (let i = 0; i < 150; i++) {
+      for (let i = 0; i < 245; i++) {
         await new Promise((resolve) => setTimeout(resolve, 1000));
         const j = await request("jobs/" + r.id);
         setJob(j.status);
+        if (mode === "critique" && j.status === "Done") {
+          refresh();
+          show("Comments");
+        }
         if (/Done|Failed/.test(j.status)) return;
       }
       setJob("Timed out");
@@ -275,7 +342,11 @@ export default function Canvas({ board, user }: Props) {
           </strong>
         </a>
         <b className="board-title">{board.title}</b>
-        <button title="PNG" aria-label="PNG" onClick={exportImage}>
+        <button
+          title="Export"
+          aria-label="Export"
+          onClick={() => show("Export")}
+        >
           <Download />
         </button>
         {edit && (
@@ -313,7 +384,7 @@ export default function Canvas({ board, user }: Props) {
           }}
         >
           <MessageSquare />
-          <span>Comments</span>
+          <span>Comments ({comments.length})</span>
         </button>
         <button
           title="History"
@@ -329,13 +400,14 @@ export default function Canvas({ board, user }: Props) {
           </button>
         )}
         {owner && (
-          <button className="primary" onClick={share}>
+          <button className="primary" onClick={() => show("Share")}>
             <UserPlus /> Share
           </button>
         )}
       </header>
       {edit && (
         <nav>
+          <Voice add={(text) => add("sticky", text)} />
           {types.map((t) => {
             const Icon = tools[t];
             const title =
@@ -365,9 +437,32 @@ export default function Canvas({ board, user }: Props) {
               <X />
             </button>
           </header>
+          {panel === "Share" && owner && <Access board={board.id} />}
+          {panel === "Export" && (
+            <>
+              <button onClick={exportImage}>PNG · Current view</button>
+              {["svg", "pdf"].map((format) => (
+                <button
+                  key={format}
+                  onClick={() => download(items, format).catch(alert)}
+                >
+                  {format.toUpperCase()} · Entire board
+                </button>
+              ))}
+            </>
+          )}
           {panel === "Comments" &&
             (!ids.length ? (
-              <p>Select an object first.</p>
+              <>
+                <p>Select an object or open a thread below.</p>
+                {comments
+                  .filter((c) => !c.parent)
+                  .map((c) => (
+                    <button key={c.id} onClick={() => select([c.obj])}>
+                      {c.author} · {c.body.slice(0, 24)}
+                    </button>
+                  ))}
+              </>
             ) : (
               <>
                 {comments
@@ -451,8 +546,12 @@ export default function Canvas({ board, user }: Props) {
                 Shift-click sticky notes to select a group. Requests send board
                 content to the configured provider.
               </p>
-              {["cluster", "diagram", "summary"].map((m) => (
-                <button key={m} onClick={() => generate(m)}>
+              {["cluster", "diagram", "summary", "critique"].map((m) => (
+                <button
+                  key={m}
+                  disabled={/^(Queued|Generating|Waiting|Applying)/.test(job)}
+                  onClick={() => generate(m)}
+                >
                   {m === "cluster" ? (
                     <Cluster />
                   ) : m === "diagram" ? (
@@ -463,14 +562,20 @@ export default function Canvas({ board, user }: Props) {
                   {m}
                 </button>
               ))}
-              <p>{job}</p>
+              <p role="status">{job}</p>
             </>
           )}
         </aside>
       )}
+      <output className="board-count" data-count={items.length}>
+        {items.length} objects · {Math.round(view.k * 100)}%
+      </output>
       <Stage
         ref={ref}
         {...size}
+        onDragMove={(e) => {
+          if (e.target === ref.current) trackView();
+        }}
         draggable
         onClick={(e) => {
           if (e.target === ref.current) select([]);
@@ -494,102 +599,134 @@ export default function Canvas({ board, user }: Props) {
           );
           s.scale({ x: scale, y: scale });
           s.position({ x: p.x - q.x * scale, y: p.y - q.y * scale });
+          trackView();
         }}
       >
         <Layer>
-          {items.map((o) => {
-            const { id, w, h, type, text } = o;
-            const line = preview?.id === id ? preview : o;
-            const stroke = ids.includes(id)
-              ? "#5846ee"
-              : type === "sticky" || type === "text"
-                ? undefined
-                : "#526591";
-            return (
-              <Group
-                key={id}
-                name="object"
-                id={id}
-                x={line.x}
-                y={line.y}
-                draggable={edit}
-                onClick={(e) => toggle(id, e.evt.shiftKey)}
-                onTap={() => toggle(id, false)}
-                onDblClick={() => edit && setEditing(id)}
-                onDblTap={() => edit && setEditing(id)}
-                onDragMove={(e) => {
-                  if (connector?.id === id)
-                    setPreview({ ...o, ...e.target.position() });
-                }}
-                onDragEnd={(e) => {
-                  setPreview(null);
-                  sync.current?.patch(id, e.target.position());
-                }}
-                onTransformEnd={(e) => {
-                  const n = e.target;
-                  const min = type === "connector" ? 1 : 50;
-                  const width = Math.max(min, w * n.scaleX()),
-                    height = Math.max(min, h * n.scaleY());
-                  n.scale({ x: 1, y: 1 });
-                  sync.current?.patch(id, {
-                    ...n.position(),
-                    w: width,
-                    h: height,
-                  });
-                }}
-              >
-                {type === "connector" ? (
-                  <Arrow
-                    points={[
-                      0,
-                      0,
-                      line.w * (line.sx ?? 1),
-                      line.h * (line.sy ?? 1),
-                    ]}
-                    stroke={stroke}
-                    strokeWidth={3}
-                    hitStrokeWidth={16}
-                    fill="#526591"
-                  />
-                ) : type === "ellipse" ? (
-                  <Ellipse
-                    x={w / 2}
-                    y={h / 2}
-                    radiusX={w / 2}
-                    radiusY={h / 2}
-                    fill="#f3deff"
-                    stroke={stroke}
-                  />
-                ) : (
-                  <Rect
-                    width={w}
-                    height={h}
-                    fill={
-                      type === "sticky"
-                        ? "#ffed9e"
-                        : type === "rect"
-                          ? "#dceaff"
-                          : undefined
-                    }
-                    cornerRadius={5}
-                    stroke={stroke}
-                    dash={type === "frame" ? [10, 6] : undefined}
-                  />
-                )}
-                {editing !== id && (text || type === "text") && (
-                  <Text
-                    text={text}
-                    width={w}
-                    height={type === "frame" ? 40 : h}
-                    padding={10}
-                    fontSize={18}
-                    fill="#252740"
-                    listening={type !== "connector"}
-                  />
-                )}
-              </Group>
-            );
-          })}
+          {useMemo(
+            () =>
+              visible.map((o) => {
+                const { id, w, h, type, text } = o;
+                const line = preview?.id === id ? preview : o;
+                const stroke = ids.includes(id)
+                  ? "#5846ee"
+                  : type === "sticky" || type === "text"
+                    ? undefined
+                    : "#526591";
+                return (
+                  <Group
+                    key={id}
+                    name="object"
+                    id={id}
+                    x={line.x}
+                    y={line.y}
+                    draggable={edit}
+                    onClick={(e) => toggle(id, e.evt.shiftKey)}
+                    onTap={() => toggle(id, false)}
+                    onDblClick={() => begin(id)}
+                    onDblTap={() => begin(id)}
+                    onDragMove={(e) => {
+                      if (connector?.id === id)
+                        setPreview({ ...o, ...e.target.position() });
+                    }}
+                    onDragEnd={(e) => {
+                      setPreview(null);
+                      const pos = e.target.position();
+                      if (type === "frame") {
+                        const dx = pos.x - o.x,
+                          dy = pos.y - o.y;
+                        const inside = items.filter(
+                          (c) =>
+                            c.id !== id &&
+                            !ids.includes(c.id) &&
+                            c.x >= o.x &&
+                            c.y >= o.y &&
+                            c.x + c.w <= o.x + w &&
+                            c.y + c.h <= o.y + h,
+                        );
+                        sync.current?.move([
+                          { id, ...pos },
+                          ...inside.map((c) => ({
+                            id: c.id,
+                            x: c.x + dx,
+                            y: c.y + dy,
+                          })),
+                        ]);
+                      } else
+                        sync.current?.patch(
+                          id,
+                          type === "connector"
+                            ? { ...pos, from: null, to: null }
+                            : pos,
+                        );
+                    }}
+                    onTransformEnd={(e) => {
+                      const n = e.target;
+                      const min = type === "connector" ? 1 : 50;
+                      const width = Math.max(min, w * n.scaleX()),
+                        height = Math.max(min, h * n.scaleY());
+                      n.scale({ x: 1, y: 1 });
+                      sync.current?.patch(id, {
+                        ...n.position(),
+                        w: width,
+                        h: height,
+                      });
+                    }}
+                  >
+                    {type === "connector" ? (
+                      <Arrow
+                        points={[
+                          0,
+                          0,
+                          line.w * (line.sx ?? 1),
+                          line.h * (line.sy ?? 1),
+                        ]}
+                        stroke={stroke}
+                        strokeWidth={3}
+                        hitStrokeWidth={16}
+                        fill="#526591"
+                      />
+                    ) : type === "ellipse" ? (
+                      <Ellipse
+                        x={w / 2}
+                        y={h / 2}
+                        radiusX={w / 2}
+                        radiusY={h / 2}
+                        fill="#f3deff"
+                        stroke={stroke}
+                      />
+                    ) : (
+                      <Rect
+                        width={w}
+                        height={h}
+                        fill={
+                          type === "sticky"
+                            ? "#ffed9e"
+                            : type === "rect"
+                              ? "#dceaff"
+                              : undefined
+                        }
+                        cornerRadius={5}
+                        stroke={stroke}
+                        dash={type === "frame" ? [10, 6] : undefined}
+                      />
+                    )}
+                    {editing !== id && (text || type === "text") && (
+                      <Text
+                        text={text}
+                        width={w}
+                        height={type === "frame" ? 40 : h}
+                        padding={10}
+                        fontSize={18}
+                        fill="#252740"
+                        listening={type !== "connector"}
+                      />
+                    )}
+                  </Group>
+                );
+              }),
+            [visible, items, preview, ids, editing, edit, connector],
+          )}
           {edit && (
             <Transformer
               ref={tr}
@@ -634,8 +771,13 @@ export default function Canvas({ board, user }: Props) {
                       endpoints({ ...connector, ...geometry })[index],
                     );
                     setPreview(null);
-                    if (geometry !== connector)
-                      sync.current?.patch(connector.id, geometry);
+                    if (geometry !== connector) {
+                      const target = targetAt(items, e.target.position());
+                      sync.current?.patch(connector.id, {
+                        ...geometry,
+                        [index ? "to" : "from"]: target,
+                      });
+                    }
                   }}
                 />
               ),
@@ -661,7 +803,8 @@ export default function Canvas({ board, user }: Props) {
           object={active}
           finish={(text) => {
             setEditing(null);
-            if (text !== undefined) sync.current?.patch(active.id, { text });
+            if (text !== undefined) commitText.current?.(text);
+            commitText.current = null;
           }}
         />
       )}

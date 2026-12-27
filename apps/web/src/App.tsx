@@ -57,6 +57,13 @@ export default function App() {
         else setError(e.message);
       });
   }, []);
+  useEffect(() => {
+    if (!me || board) return;
+    const interval = setInterval(() => {
+      if (!document.hidden && navigator.onLine) void load().catch(() => {});
+    }, 15000);
+    return () => clearInterval(interval);
+  }, [me?.id, board]);
   function logout() {
     void api("logout", {}).catch(() => {});
     localStorage.clear();
@@ -208,7 +215,7 @@ export default function App() {
         </div>
         <header>
           <h2>
-            <Bell /> Notifications
+            <Bell /> Notifications ({me.alerts.length})
           </h2>
           <button onClick={() => load()}>
             <RefreshCw />
@@ -219,6 +226,14 @@ export default function App() {
         {me.alerts.map((a) => (
           <p key={a.id}>
             <a href={"/boards/" + a.board + "#obj=" + a.obj}>{a.body}</a>
+            <button
+              onClick={async () => {
+                await api("alerts/" + a.id + "/dismiss", {});
+                await load();
+              }}
+            >
+              Dismiss
+            </button>
           </p>
         ))}
       </section>

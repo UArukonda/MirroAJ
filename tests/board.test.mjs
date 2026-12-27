@@ -48,6 +48,7 @@ test(
           OPENAI_API_KEY: "",
           DATABASE_URL: "",
           REDIS_URL: "",
+          MULTI_INSTANCE: "false",
           HOST: "127.0.0.1",
           ENABLE_EVAL: "true",
           PORT: "0",
@@ -106,6 +107,13 @@ test(
     const { id } = await req(p, o, obj);
     await req(base + "comments", v, { obj: id, body: "test" }, 403);
     await req(base + "comments", c, { obj: id, body: "test" });
+    const owner = (await req("me", o)).name;
+    await req(base + "comments", c, { obj: id, body: "@" + owner + " review" });
+    const [alert] = (await req("me", o)).alerts;
+    await req("alerts/" + alert.id + "/dismiss", o, {});
+    assert.equal((await req("me", o)).alerts.length, 0);
+    await req(base + "share", e, { role: "editor" }, 403);
+    await req(p + "/" + id, c, { x: 5 }, 403, "PATCH");
     await req(base + "versions", e, {});
     const [version] = await req(base + "versions", v);
     await req(p + "/" + id, e, { x: 35 }, 200, "PATCH");
@@ -114,6 +122,27 @@ test(
     const history = await req(base + "versions", v);
     assert.ok(history.some((entry) => entry.kind === "automatic"));
     assert.equal((await req(p, v)).objects[0].x, 1);
+    const { code } = await req(base + "share", o, { role: "editor" });
+    const editors = await Promise.all(
+      Array.from({ length: 10 }, async (_, i) => {
+        const { token } = await req("auth", "", {
+          name: "member" + i,
+          password: crypto.randomUUID(),
+          register: true,
+        });
+        await req("join", token, { id: code });
+        return token;
+      }),
+    );
+    const membership = await req(base + "access", o);
+    assert.equal(membership.members.length, 14);
+    await req(base + "access", e, undefined, 403);
+    await req(base + "revoke", o, { id: code });
+    await req("join", login.token, { id: code }, 404);
+    const member = membership.members.find((m) => m.name === "member0");
+    await req(base + "member", o, { id: member.id, role: "viewer" });
+    await req(p, editors[0], obj, 403);
+    await req(base + "member", o, { id: member.id, role: "editor" });
     const clients = await Promise.all(
       Array.from({ length: 10 }, async (_, i) => {
         const socket = new WebSocket(url.replace("http", "ws") + "/sync");
@@ -124,7 +153,7 @@ test(
           if (m.data) Y.applyUpdate(doc, Buffer.from(m.data, "base64"));
         };
         await once(socket, "open");
-        socket.send(JSON.stringify({ token: i % 2 ? o : e, board: board_id }));
+        socket.send(JSON.stringify({ token: editors[i], board: board_id }));
         await received;
         return { socket, doc };
       }),
@@ -141,7 +170,7 @@ test(
       );
     }
     await Promise.all(
-      Array.from({ length: 100 }, (_, i) => req(p, i % 2 ? o : e, obj)),
+      Array.from({ length: 100 }, (_, i) => req(p, editors[i % 10], obj)),
     );
     for (
       let i = 0;
@@ -149,13 +178,35 @@ test(
       i++
     )
       await new Promise((resolve) => setTimeout(resolve, 20));
+    const expected = (await req(p, v)).objects.map((o) => o.id).sort();
     for (const { socket, doc } of clients) {
       socket.close();
       assert.equal(list(doc).length, 111);
+      assert.deepEqual(
+        list(doc)
+          .map((o) => o.id)
+          .sort(),
+        expected,
+      );
     }
     server.kill();
     await once(server, "exit");
     await start();
     assert.equal((await req(p, v)).objects.length, 111);
+    const large = await req("eval/session", "", {});
+    const objects = "boards/" + large.board_id + "/objects";
+    for (let i = 0; i < 2000; i += 25)
+      await Promise.all(
+        Array.from({ length: 25 }, (_, j) =>
+          req(objects, large.editor_token, { ...obj, x: i + j }),
+        ),
+      );
+    server.kill();
+    await once(server, "exit");
+    await start();
+    const started = performance.now();
+    const result = await req(objects, large.viewer_token);
+    assert.equal(result.objects.length, 2000);
+    console.log("Cold local SQLite API load ms", performance.now() - started);
   },
 );

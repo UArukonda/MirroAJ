@@ -1,0 +1,34 @@
+name: Mirro checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: mirro
+          POSTGRES_PASSWORD: ci_only
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U mirro" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: npm install -g pnpm@12.30.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
+      - run: node tests/replicas.mjs
+        env:
+          DATABASE_URL: postgres://mirro:ci_only@127.0.0.1:5432/mirro
+          REDIS_URL: redis://127.0.0.1:6379
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:browser
