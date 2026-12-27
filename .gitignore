@@ -18,3 +18,9 @@ coverage/
 
 # Logs
 *.log
+
+# Local learning notes
+/notes.md
+
+/implementation.txt
+*.sqlite*

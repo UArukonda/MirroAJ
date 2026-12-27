@@ -1,0 +1,37 @@
+x-runtime: &runtime
+  build: .
+  env_file: .env
+  environment:
+    DATABASE_URL: postgres://mirro:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db/mirro
+    REDIS_URL: redis://redis:6379
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_started
+services:
+  web:
+    <<: *runtime
+    ports:
+      - "127.0.0.1:3000:3000"
+  worker:
+    <<: *runtime
+    command: ["pnpm", "worker"]
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mirro
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mirro"]
+      interval: 3s
+      retries: 15
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - queue:/data
+volumes:
+  data:
+  queue:

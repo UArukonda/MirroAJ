@@ -1,5 +1,20 @@
 {
   "name": "mirro",
   "version": "0.1.0",
-  "private": true
+  "private": true,
+  "dependencies": {
+    "bullmq": "^6.9.0",
+    "express": "^5.3.0",
+    "ioredis": "^6.2.0",
+    "pg": "^8.23.1",
+    "prettier": "^3.10.3",
+    "ws": "^8.23.4",
+    "yjs": "^13.6.33"
+  },
+  "scripts": {
+    "build": "pnpm --filter @mirro/web build",
+    "start": "node --env-file-if-exists=.env apps/api/server.mjs",
+    "worker": "node --env-file-if-exists=.env apps/worker/jobs.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
 }
